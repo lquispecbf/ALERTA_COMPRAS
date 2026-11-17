@@ -66,20 +66,20 @@ namespace BL.Rutinas
                             nuevosAlertadosDia++;
                             nuevosAlertadosTotal++;
 
-                            if (compra.MotivoAlerta == "COMPRA_EQ_VENTA_GRAL")
+                            if (compra.MotivoAlerta == "COMPRA_GE_VENTA_MENOR" || compra.MotivoAlerta == "COMPRA_EQ_VENTA_GRAL")
                             {
-                                _logger.LogWarning("¡ALERTA GENERADA! [COMPRA = VENTA GENERAL] OC #{DocNum} (DocEntry: {DocEntry}, Line: {LineNum}) | Item: {ItemCode} - {ItemName} | Compra: S/ {Precio} == Venta Gral: S/ {VentaGral}",
-                                    compra.NumeroDocumento, compra.ClaveDocumento, compra.LineaDocumento, compra.ItemCode, compra.ItemName, compra.PrecioCompra, compra.PrecioVentaGeneral);
+                                _logger.LogWarning("¡ALERTA GENERADA! [COMPRA >= VENTA MENOR] OC #{DocNum} (DocEntry: {DocEntry}, Line: {LineNum}) | Item: {ItemCode} - {ItemName} | Compra: S/ {Precio} >= Menor Venta: S/ {MenorVenta} (Gral: S/ {Gral}, Esc1: S/ {Esc1}, Esc2: S/ {Esc2})",
+                                    compra.NumeroDocumento, compra.ClaveDocumento, compra.LineaDocumento, compra.ItemCode, compra.ItemName, compra.PrecioCompra, compra.PrecioMenorVenta, compra.PrecioListaGeneral, compra.PrecioEscala1, compra.PrecioEscala2);
                             }
                             else if (compra.MotivoAlerta == "AMBAS_CONDICIONES")
                             {
-                                _logger.LogWarning("¡ALERTA GENERADA! [AMBAS CONDICIONES] OC #{DocNum} (DocEntry: {DocEntry}, Line: {LineNum}) | Item: {ItemCode} - {ItemName} | Compra: S/ {Precio} >= Costo: S/ {Costo} Y == Venta Gral: S/ {VentaGral}",
-                                    compra.NumeroDocumento, compra.ClaveDocumento, compra.LineaDocumento, compra.ItemCode, compra.ItemName, compra.PrecioCompra, compra.CostoRegistrado, compra.PrecioVentaGeneral);
+                                _logger.LogWarning("¡ALERTA GENERADA! [AMBAS CONDICIONES] OC #{DocNum} (DocEntry: {DocEntry}, Line: {LineNum}) | Item: {ItemCode} - {ItemName} | Compra: S/ {Precio} > CostoComp: S/ {CostoComp} Y >= Menor Venta: S/ {MenorVenta}",
+                                    compra.NumeroDocumento, compra.ClaveDocumento, compra.LineaDocumento, compra.ItemCode, compra.ItemName, compra.PrecioCompra, compra.CostoComparacion, compra.PrecioMenorVenta);
                             }
                             else
                             {
-                                _logger.LogWarning("¡ALERTA GENERADA! [COMPRA >= COSTO SAP] OC #{DocNum} (DocEntry: {DocEntry}, Line: {LineNum}) | Item: {ItemCode} - {ItemName} | Compra: S/ {Precio} >= Costo: S/ {Costo}",
-                                    compra.NumeroDocumento, compra.ClaveDocumento, compra.LineaDocumento, compra.ItemCode, compra.ItemName, compra.PrecioCompra, compra.CostoRegistrado);
+                                _logger.LogWarning("¡ALERTA GENERADA! [COMPRA > COSTO SAP] OC #{DocNum} (DocEntry: {DocEntry}, Line: {LineNum}) | Item: {ItemCode} - {ItemName} | Compra: S/ {Precio} > CostoComp: S/ {CostoComp} (CostoBase: S/ {Costo}, Tax: {Tax})",
+                                    compra.NumeroDocumento, compra.ClaveDocumento, compra.LineaDocumento, compra.ItemCode, compra.ItemName, compra.PrecioCompra, compra.CostoComparacion, compra.CostoRegistrado, compra.IndicadorImpuesto);
                             }
                         }
                         else
@@ -106,4 +106,3 @@ namespace BL.Rutinas
         }
     }
 }
-

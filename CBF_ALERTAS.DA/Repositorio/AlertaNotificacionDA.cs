@@ -1,4 +1,4 @@
-using BE;
+﻿using BE;
 using DA.Configuracion;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
@@ -51,7 +51,13 @@ namespace DA.Repositorio
             cmd.Parameters.Add(new SqlParameter("@ALMACEN_CODIGO", SqlDbType.VarChar, 50) { Value = (object?)evento.AlmacenCodigo ?? DBNull.Value });
             string detalleJson = System.Text.Json.JsonSerializer.Serialize(new
             {
-                motivoAlerta = string.IsNullOrWhiteSpace(evento.MotivoAlerta) ? "COMPRA_GE_COSTO" : evento.MotivoAlerta,
+                motivoAlerta = string.IsNullOrWhiteSpace(evento.MotivoAlerta) ? "COMPRA_GT_COSTO" : evento.MotivoAlerta,
+                indicadorImpuesto = evento.IndicadorImpuesto,
+                costoComparacion = evento.CostoComparacion,
+                precioListaGeneral = evento.PrecioListaGeneral,
+                precioEscala1 = evento.PrecioEscala1,
+                precioEscala2 = evento.PrecioEscala2,
+                precioMenorVenta = evento.PrecioMenorVenta,
                 precioVentaGeneral = evento.PrecioVentaGeneral
             });
 
