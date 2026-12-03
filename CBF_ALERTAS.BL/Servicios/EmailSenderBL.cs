@@ -1,10 +1,14 @@
+using BE;
 using DA.Configuracion;
 using DA.Repositorio;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Mail;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace BL.Servicios
@@ -16,8 +20,8 @@ namespace BL.Servicios
         private readonly ILogger<EmailSenderBL> _logger;
 
         public EmailSenderBL(
-            IAlertaNotificacionDA notificacionDa, 
-            IOptions<ConfiguracionConexion> config, 
+            IAlertaNotificacionDA notificacionDa,
+            IOptions<ConfiguracionConexion> config,
             ILogger<EmailSenderBL> logger)
         {
             _notificacionDa = notificacionDa;
@@ -25,26 +29,54 @@ namespace BL.Servicios
             _logger = logger;
         }
 
+        /// <summary>
+        /// Procesa la cola de correos agrupando por IdEvento para enviar un único correo con todos los destinatarios en Para (To).
+        /// </summary>
         public async Task ProcesarColaCorreosAsync()
         {
             try
             {
-                var pendientes = await _notificacionDa.ObtenerCorreosPendientes(top: 25);
+                const int maxLote = 200;
+                var pendientes = await _notificacionDa.ObtenerCorreosPendientes(top: maxLote);
                 if (pendientes == null || pendientes.Count == 0)
                     return;
 
-                foreach (var correo in pendientes)
+                var gruposPorEvento = pendientes
+                    .GroupBy(c => c.IdEvento)
+                    .ToList();
+
+                // Si el lote alcanzó el límite máximo y hay múltiples eventos, posponer el último grupo
+                // por si sus suscriptores quedaron divididos en el corte del TOP.
+                if (pendientes.Count == maxLote && gruposPorEvento.Count > 1)
                 {
-                    bool enviado = await EnviarCorreoAsync(correo.DestinatarioCorreo, correo.Asunto, correo.CuerpoHtml);
+                    gruposPorEvento.RemoveAt(gruposPorEvento.Count - 1);
+                }
+
+                foreach (var grupo in gruposPorEvento)
+                {
+                    var registros = grupo.ToList();
+                    var plantilla = registros[0];
+                    var destinatarios = NormalizarDestinatarios(registros.Select(r => r.DestinatarioCorreo));
+
+                    if (destinatarios.Count == 0)
+                    {
+                        await ActualizarEstadoGrupoAsync(registros, false, "Sin destinatario de correo válido");
+                        continue;
+                    }
+
+                    bool enviado = await EnviarCorreoAsync(destinatarios, plantilla.Asunto, plantilla.CuerpoHtml);
+                    await ActualizarEstadoGrupoAsync(registros, enviado, enviado ? null : "Fallo en el envío SMTP");
+
+                    string listaDestinatarios = string.Join(", ", destinatarios);
                     if (enviado)
                     {
-                        await _notificacionDa.ActualizarEstadoCorreo(correo.IdCola, "ENVIADO");
-                        _logger.LogInformation("Correo enviado exitosamente a {Destinatario} (IdCola: {IdCola})", correo.DestinatarioCorreo, correo.IdCola);
+                        _logger.LogInformation("Correo consolidado enviado exitosamente para Evento {IdEvento} a [{Destinatarios}] ({Registros} registros en cola)",
+                            grupo.Key, listaDestinatarios, registros.Count);
                     }
                     else
                     {
-                        await _notificacionDa.ActualizarEstadoCorreo(correo.IdCola, "ERROR", "Fallo en el envío SMTP");
-                        _logger.LogWarning("Error al enviar correo a {Destinatario} (IdCola: {IdCola})", correo.DestinatarioCorreo, correo.IdCola);
+                        _logger.LogWarning("Error al enviar correo consolidado para Evento {IdEvento} a [{Destinatarios}]",
+                            grupo.Key, listaDestinatarios);
                     }
                 }
             }
@@ -54,11 +86,23 @@ namespace BL.Servicios
             }
         }
 
-        public async Task<bool> EnviarCorreoAsync(string destinatario, string asunto, string cuerpoHtml)
+        public Task<bool> EnviarCorreoAsync(string destinatario, string asunto, string cuerpoHtml)
         {
+            return EnviarCorreoAsync(
+                string.IsNullOrWhiteSpace(destinatario) ? Array.Empty<string>() : new[] { destinatario },
+                asunto,
+                cuerpoHtml);
+        }
+
+        /// <summary>
+        /// Envía un único correo HTML agregando todos los destinatarios válidos en Para (To).
+        /// </summary>
+        public async Task<bool> EnviarCorreoAsync(IEnumerable<string> destinatarios, string asunto, string cuerpoHtml)
+        {
+            string resumenDestinatarios = string.Empty;
             try
             {
-                if (string.IsNullOrWhiteSpace(destinatario))
+                if (destinatarios == null)
                     return false;
 
                 using var message = new MailMessage
@@ -66,10 +110,27 @@ namespace BL.Servicios
                     From = new MailAddress(_config.RemitenteCorreo, _config.RemitenteNombre),
                     Subject = asunto,
                     Body = cuerpoHtml,
-                    IsBodyHtml = true
+                    IsBodyHtml = true,
+                    SubjectEncoding = Encoding.UTF8,
+                    BodyEncoding = Encoding.UTF8
                 };
 
-                message.To.Add(destinatario.Trim());
+                foreach (var correo in NormalizarDestinatarios(destinatarios))
+                {
+                    try
+                    {
+                        message.To.Add(new MailAddress(correo));
+                    }
+                    catch (FormatException)
+                    {
+                        _logger.LogWarning("Dirección de correo inválida omitida en envío consolidado: {Correo}", correo);
+                    }
+                }
+
+                if (message.To.Count == 0)
+                    return false;
+
+                resumenDestinatarios = string.Join(", ", message.To.Select(a => a.Address));
 
                 using var smtp = new SmtpClient(_config.SmtpHost, _config.SmtpPort)
                 {
@@ -89,10 +150,29 @@ namespace BL.Servicios
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Excepción enviando correo a {Destinatario}: {Mensaje}", destinatario, ex.Message);
+                _logger.LogError(ex, "Excepción enviando correo a [{Destinatarios}]: {Mensaje}", resumenDestinatarios, ex.Message);
                 return false;
+            }
+        }
+
+        private static List<string> NormalizarDestinatarios(IEnumerable<string?> fuentes)
+        {
+            return fuentes
+                .SelectMany(f => (f ?? string.Empty)
+                    .Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries))
+                .Select(e => e.Trim())
+                .Where(e => !string.IsNullOrWhiteSpace(e))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        private async Task ActualizarEstadoGrupoAsync(IEnumerable<BE_AlertaColaCorreo> registros, bool enviado, string? errorMensaje)
+        {
+            string estado = enviado ? "ENVIADO" : "ERROR";
+            foreach (var reg in registros)
+            {
+                await _notificacionDa.ActualizarEstadoCorreo(reg.IdCola, estado, errorMensaje);
             }
         }
     }
 }
-
